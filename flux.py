@@ -166,6 +166,9 @@ def lire_fiche(pid, url, source):
     bas = " | ".join(t for i, t in textes if debut <= i < i_avis).lower()
     oui = "en stock" in bas
     non = "indisponible" in bas or "rupture" in bas or "épuisé" in bas
+    # Autres mentions possibles (« Expédition sous 2 jours ») : achetable si le bouton panier existe.
+    if not oui and not non and "ajouter au panier" in bas:
+        oui = True
     if oui == non:
         raise ValueError("disponibilité ambiguë" if oui else "disponibilité introuvable")
 
@@ -205,7 +208,8 @@ def lire_fiche(pid, url, source):
     fil = [e[1] for e in f[:i_h1] if e[0] == "t"]
     if "»" in "".join(fil):
         d = max(i for i, t in enumerate(fil) if t.startswith("Accueil"))
-        fil = [t.strip("» ") for t in fil[d + 1:] if t.strip("» ")]
+        fil = [t.strip("»«‹ ") for t in fil[d + 1:]]
+        fil = [t for t in fil if len(t) > 1 and not t.lower().startswith("retour")]
     else:
         fil = []
     nom = f[i_h1][1]
@@ -224,7 +228,9 @@ def ean_ok(e, marque):
     e13 = e.zfill(13)
     if e13[0] == "2" or e13[:2] in ("02", "04", "05") or e13[:3] in ("381", "382", "384", "386", "388") or "391" <= e13[:3] <= "399":
         return False
-    return not (marque.upper() in SANS_EAN and e13[0] == "3")
+    if e13 == "9780201379624":  # code d'exemple des générateurs de codes-barres
+        return False
+    return not (marque.upper() in SANS_EAN and e13[0] in "13")
 
 
 def titre_lisible(t):
@@ -247,6 +253,8 @@ def articles(fiches):
     cat = {r["reference"]: r for r in lire_csv("catalogue.csv")}
     tex = {r["reference"]: r for r in lire_csv("textiles.csv")}
     exclu = {(r["type"].strip().lower(), r["valeur"].strip().upper()): r["raison"] for r in lire_csv("exclusions.csv")}
+    eans = [r["ean"] for r in cat.values() if r["ean"]]
+    doublons = {e for e in eans if eans.count(e) > 1}  # même code sur deux articles : non fiable
     vus, lignes, notes = {}, [], []
     note = lambda p, m: notes.append((p["ref"], p["nom"], p["url"], m))
     for p in fiches:
@@ -279,19 +287,20 @@ def articles(fiches):
 
         taille_dispo = any("taille" in n or "pointure" in n for n, _ in p["options"])
         tablier = "tablier" in p["nom"].lower()
-        textile = bool(t) or taille_dispo
+        rub = re.search(r"-xml-(\d+)", p["url"]).group(1)
+        textile = bool(t) or (taille_dispo and (rub == "246" or bool(re.search(
+            r"shirt|hoodie|pull|sweat|chauss|casquette|bonnet|bob\b|short|robe|veste|sandale", p["nom"], re.I))))
         if textile and not t.get("couleur") and not any("couleur" in n for n, _ in p["options"]):
             note(p, "Vêtement sans couleur : à compléter dans reglages/textiles.csv")
         nom_min = " %s " % p["nom"].lower()
         genre = t.get("genre") or ("female" if re.search(r"\bfemme\b", nom_min) else "male" if re.search(r"\bhomme\b", nom_min) else "unisex")
         age = t.get("age") or ("kids" if re.search(r"\b(kid|kids|enfant)\b", nom_min) else "adult")
         ean = c.get("ean", "")
-        ean = ean if ean_ok(ean, marque) and len(gardees) == 1 else ""
-        titre = c.get("titre") or titre_lisible(p["nom"])
+        ean = ean if ean_ok(ean, marque) and ean not in doublons and len(gardees) == 1 else ""
+        titre = titre_lisible(c.get("titre") or p["nom"])
         desc = p["desc"] or c.get("titre") or p["nom"]
         if not p["desc"]:
             note(p, "Description absente : le titre est utilisé à la place")
-        rub = re.search(r"-xml-(\d+)", p["url"]).group(1)
         for k in gardees:
             suffixe = "-".join(re.sub(r"[^A-Za-z0-9]+", "", o[1]) for o in k) if len(gardees) > 1 else ""
             l = {"id": (ident + ("-" + suffixe if suffixe else ""))[:50], "title": titre, "description": desc[:4900],
