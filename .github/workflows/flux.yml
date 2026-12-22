@@ -1,0 +1,41 @@
+name: Flux produits
+on:
+  # Mise à jour nocturne : à activer après l'essai sur 20 fiches.
+  # schedule:
+  #   - cron: "23 3 * * *"   # chaque nuit, vers 4h23 l'hiver et 5h23 l'été
+  workflow_dispatch:
+    inputs:
+      limite:
+        description: "Essai sur N fiches, sans publier (0 = tout, et publier)"
+        default: "20"
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: flux
+jobs:
+  flux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lire le site et créer les flux
+        run: python3 flux.py
+        env:
+          LIMITE: ${{ inputs.limite || '0' }}
+      - name: Garder une copie du résultat
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: resultat
+          path: public
+          if-no-files-found: ignore
+      - if: ${{ (inputs.limite || '0') == '0' }}
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: public
+      - if: ${{ (inputs.limite || '0') == '0' }}
+        uses: actions/deploy-pages@v5
