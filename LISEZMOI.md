@@ -19,7 +19,7 @@ Prix, stock, tailles, photos et descriptions viennent du site. Corrigez-les là,
 
 1. **Actions > Flux produits > Run workflow**, limite `20`. Rien n'est publié.
 2. Ouvrez l'exécution terminée, téléchargez `resultat` et ouvrez `rapport.html`. Comparez quelques prix et stocks avec le site.
-3. Si tout est juste, relancez avec la limite `0`. Comptez de 15 à 40 minutes.
+3. Si tout est juste, relancez avec la limite `0`. Comptez de 30 à 60 minutes.
 
 Votre flux est alors à l'adresse `https://VOTRE-COMPTE.github.io/flux-undartground/google.xml` (et `/meta.csv`, `/rapport.html`).
 
@@ -40,5 +40,5 @@ Si des fiches existent déjà dans ces comptes, ne supprimez pas l'ancienne sour
 
 - **Croix rouge dans Actions** : le script a préféré s'arrêter, et le flux précédent reste en ligne. Ouvrez l'étape en erreur pour lire le message.
 - **Plus de mise à jour** : GitHub suspend les tâches programmées d'un dépôt public après 60 jours sans modification. Cliquez sur **Enable workflow** dans Actions, ou modifiez un réglage de temps en temps.
-- **Stock** : il a jusqu'à une journée de retard sur le site.
+- **Stock** : lu pour chaque taille, couleur et format, avec jusqu'à une journée de retard sur le site.
 - **Affiches 50 × 70 cm** : les formats avec supplément ne sont pas envoyés, car la page affiche d'abord le prix du 30 × 40 cm et Google refuse les prix différents.

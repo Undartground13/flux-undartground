@@ -30,10 +30,10 @@ SUPPLEMENT = re.compile(r"\(\s*([+-])\s*(\d+(?:[.,]\d{1,2})?)\s*€\s*\)")
 FIN = "tous les articles de la même catégorie"
 
 
-def telecharger(url, essais=3):
+def telecharger(url, essais=3, donnees=None):
     for n in range(essais):
         try:
-            r = urllib.request.Request(url, headers={
+            r = urllib.request.Request(url, data=donnees, headers={
                 "User-Agent": "Mozilla/5.0 (compatible; UndartgroundFlux/1.0)", "Accept-Language": "fr"})
             with urllib.request.urlopen(r, timeout=40) as rep:
                 brut, cs = rep.read(), rep.headers.get_content_charset()
@@ -44,7 +44,7 @@ def telecharger(url, essais=3):
         except Exception:
             if n == essais - 1:
                 raise
-            time.sleep(5 * (n + 1))
+            time.sleep((5 if PAUSE else 0) * (n + 1))
 
 
 def urls_fiches():
@@ -81,16 +81,18 @@ class Page(HTMLParser):
         elif tag == "a":
             self.flux.append(("a", a.get("href", "")))
         elif tag == "select":
-            self.sel = []
+            self.sel, self.nom_sel = [], a.get("name", "")
         elif tag == "option" and self.sel is not None:
             self._option()
             self.opt = [a.get("value", ""), "disabled" in a, ""]
+        elif tag == "input" and a.get("type") == "radio" and a.get("name", "").startswith("id["):
+            self.flux.append(("radio", a["name"]))
         elif tag in ("input", "button") and a.get("value"):
             self.flux.append(("t", a["value"].strip()))
 
     def _option(self):
         if self.opt is not None and self.sel is not None:
-            self.sel.append((" ".join(self.opt[2].split()), self.opt[1]))
+            self.sel.append((" ".join(self.opt[2].split()), self.opt[1], self.opt[0]))
         self.opt = None
 
     def handle_endtag(self, tag):
@@ -102,7 +104,7 @@ class Page(HTMLParser):
             self._option()
         elif tag == "select" and self.sel is not None:
             self._option()
-            self.flux.append(("select", self.sel))
+            self.flux.append(("select", (self.nom_sel, self.sel)))
             self.sel = None
 
     def handle_data(self, d):
@@ -120,6 +122,49 @@ class Page(HTMLParser):
 
 def nombre(s):
     return float(re.sub(r"[\s\u00a0\u202f]", "", s).replace(",", "."))
+
+
+def disponible(texte):
+    bas = texte.lower()
+    oui = "en stock" in bas
+    non = "indisponible" in bas or "rupture" in bas or "épuisé" in bas
+    # Autres mentions possibles (« Expédition sous 2 jours ») : l'article reste achetable.
+    if not oui and not non and re.search(r"ajouter au panier|exp[ée]di(tion|[ée]) sous|sous \d+ (jours?|semaines?|h)", bas):
+        oui = True
+    if oui == non:
+        raise ValueError(("disponibilité ambiguë" if oui else "disponibilité introuvable") + " [" + bas[:160] + "]")
+    return oui
+
+
+def stock_option(pid, choix):
+    """Stock d'une combinaison précise : la même lecture que fait la page quand on change de taille.
+    choix = [(nom du champ, valeur), ...]. Aucune connexion, rien n'est ajouté au panier."""
+    champs = urllib.parse.urlencode([("quantity", "1"), ("products_id", pid)] + choix)
+    corps = urllib.parse.urlencode({"action": "updateStock", "data": champs}).encode()
+    rep = telecharger(SITE + "/ajax.php?page=fa", donnees=corps)
+    rep = re.sub(r"<script.*?</script>", " ", rep, flags=re.S | re.I)
+    return disponible(" ".join(html.unescape(re.sub(r"<[^>]+>", " ", rep)).split()))
+
+
+def combinaisons(p):
+    """Combinaisons vendables au prix affiché. Chaque choix = (nom, texte, supplément, épuisé, champ, valeur)."""
+    toutes = list(itertools.product(*[[(n, *v) for v in vs] for n, vs in p["options"]])) if p["options"] else []
+    return toutes, [k for k in toutes if not sum(o[2] for o in k)]
+
+
+def lire_stocks(p):
+    """Complète p['stocks'] : {(valeurs choisies): True, False ou None si la lecture a échoué}."""
+    p["stocks"] = {}
+    gardees = combinaisons(p)[1]
+    if len(gardees) > 60:
+        return
+    for k in gardees:
+        cle = tuple(o[5] for o in k)
+        time.sleep(PAUSE / 4)
+        try:
+            p["stocks"][cle] = stock_option(p["pid"], [(o[4], o[5]) for o in k])
+        except Exception:
+            p["stocks"][cle] = None
 
 
 def lire_fiche(pid, url, source):
@@ -164,26 +209,20 @@ def lire_fiche(pid, url, source):
     i_avis = next((i for i, t in textes if t.lower() == "notes et avis"), len(zone))
     debut = i_q if i_q < len(zone) else 0
     bas = " | ".join(t for i, t in textes if debut <= i < i_avis).lower()
-    oui = "en stock" in bas
-    non = "indisponible" in bas or "rupture" in bas or "épuisé" in bas
-    # Autres mentions possibles (« Expédition sous 2 jours ») : l'article reste achetable.
-    if not oui and not non and re.search(r"ajouter au panier|exp[ée]di(tion|[ée]) sous|sous \d+ (jours?|semaines?|h)", bas):
-        oui = True
-    if oui == non:
-        raise ValueError(("disponibilité ambiguë" if oui else "disponibilité introuvable") + " [" + bas[:160] + "]")
+    oui = disponible(bas)
 
     options = []
     for i, e in enumerate(zone):
         if e[0] == "select":
             nom = next((t for j, t in reversed(textes) if j < i and len(t) > 2), "")
             vals = []
-            for texte, inactif in e[1]:
+            for texte, inactif, valeur in e[1][1]:
                 if not texte or re.match(r"(choisi|s[ée]lection|-+$)", texte, re.I):
                     continue
                 m = SUPPLEMENT.search(texte)
                 sup = (1 if m.group(1) == "+" else -1) * float(m.group(2).replace(",", ".")) if m else 0
                 hs = inactif or bool(re.search(r"indisponible|épuis|rupture", texte, re.I))
-                vals.append((SUPPLEMENT.sub("", texte).strip(), sup, hs))
+                vals.append((SUPPLEMENT.sub("", texte).strip(), sup, hs, e[1][0], valeur))
             if vals:
                 options.append((nom.strip(" *•:").lower(), vals))
 
@@ -217,7 +256,7 @@ def lire_fiche(pid, url, source):
                    for e in f[i_h1:fin] if e[0] == "a" and re.search(r"-m-\d+\.html$", e[1])), "")
     return dict(pid=pid, url=url, ref=ref, nom=nom, prix=prix[-1], promo=prix[0] if len(prix) == 2 else None,
                 stock=oui, options=options, images=images, desc=desc,
-                rubrique=" > ".join(t for t in fil if t.lower() != nom.lower()), marque=marque)
+                radios=any(e[0] == "radio" for e in zone), rubrique=" > ".join(t for t in fil if t.lower() != nom.lower()), marque=marque)
 
 
 def ean_ok(e, marque):
@@ -274,8 +313,12 @@ def articles(fiches):
         vus[ident] = 1
 
         # Plusieurs listes (taille, couleur…) : toutes les combinaisons.
-        combis = list(itertools.product(*[[(n, *v) for v in vs] for n, vs in p["options"]]))
-        gardees = [k for k in combis if not sum(o[2] for o in k)]
+        combis, gardees = combinaisons(p)
+        if p["radios"]:
+            note(p, "Options sous forme de boutons : stock et détail par option non lus")
+        non_lus = sum(v is None for v in p["stocks"].values())
+        if non_lus:
+            note(p, "Stock non lu pour %d option(s) : envoyées comme indisponibles" % non_lus)
         if combis and not gardees:
             note(p, "Options payantes uniquement : prix de base envoyé, à vérifier")
         elif len(gardees) < len(combis):
@@ -305,12 +348,12 @@ def articles(fiches):
             suffixe = "-".join(re.sub(r"[^A-Za-z0-9]+", "", o[1]) for o in k) if len(gardees) > 1 else ""
             l = {"id": (ident + ("-" + suffixe if suffixe else ""))[:50], "title": titre, "description": desc[:4900],
                  "link": p["url"], "image_link": p["images"][0], "additional_image_link": p["images"][1:11],
-                 "availability": p["stock"] and not any(o[3] for o in k), "price": p["prix"], "sale_price": p["promo"],
+                 "availability": bool(p["stocks"].get(tuple(o[5] for o in k), False)) and not any(o[3] for o in k) if k else p["stock"], "price": p["prix"], "sale_price": p["promo"],
                  "brand": marque[:70], "condition": "new", "product_type": p["rubrique"], "gtin": ean,
                  "sans_identifiant": not ean and marque.upper() in SANS_EAN,
                  "item_group_id": ident if len(gardees) > 1 else "", "size": "", "pattern": "", "color": "", "gender": "", "age_group": "",
                  "google_product_category": "500044" if rub == "427" else "212" if rub == "246" and textile and not tablier else ""}
-            for n, val, _, _ in k:
+            for n, val, *_ in k:
                 if "couleur" in n or "coloris" in n:
                     l["color"] = val
                 elif re.search("taille|pointure|format|affiche|dimension", n):
@@ -398,7 +441,9 @@ def main():
     def une(x):
         time.sleep(PAUSE)
         try:
-            return lire_fiche(*x, telecharger(x[1]))
+            p = lire_fiche(*x, telecharger(x[1]))
+            lire_stocks(p)
+            return p
         except Exception as e:
             return x[1], str(e) or type(e).__name__
 
@@ -411,6 +456,11 @@ def main():
         print("Illisible :", e, u)
     if not travail or len(erreurs) > MAX_ERREURS * len(travail):
         sys.exit("ARRÊT : %d fiches illisibles sur %d. Flux précédent conservé." % (len(erreurs), len(travail)))
+    stocks = [v for p in lues for v in p["stocks"].values()]
+    ratés = sum(v is None for v in stocks)
+    print("Stock lu pour %d tailles, couleurs ou formats (%d échecs)" % (len(stocks), ratés))
+    if ratés > max(3, MAX_ERREURS * len(stocks)):
+        sys.exit("ARRÊT : %d stocks par option illisibles sur %d. Flux précédent conservé." % (ratés, len(stocks)))
     lignes, notes = articles(lues)
     dispo = ecrire(lignes, notes, erreurs)
     if not dispo:
