@@ -166,11 +166,11 @@ def lire_fiche(pid, url, source):
     bas = " | ".join(t for i, t in textes if debut <= i < i_avis).lower()
     oui = "en stock" in bas
     non = "indisponible" in bas or "rupture" in bas or "épuisé" in bas
-    # Autres mentions possibles (« Expédition sous 2 jours ») : achetable si le bouton panier existe.
-    if not oui and not non and "ajouter au panier" in bas:
+    # Autres mentions possibles (« Expédition sous 2 jours ») : l'article reste achetable.
+    if not oui and not non and re.search(r"ajouter au panier|exp[ée]di(tion|[ée]) sous|sous \d+ (jours?|semaines?|h)", bas):
         oui = True
     if oui == non:
-        raise ValueError("disponibilité ambiguë" if oui else "disponibilité introuvable")
+        raise ValueError(("disponibilité ambiguë" if oui else "disponibilité introuvable") + " [" + bas[:160] + "]")
 
     options = []
     for i, e in enumerate(zone):
