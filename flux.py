@@ -407,6 +407,14 @@ def main():
     if not dispo:
         sys.exit("ARRÊT : aucun article en stock, c'est anormal. Flux précédent conservé.")
     print("OK : %d lignes, %d en stock, %d remarques" % (len(lignes), dispo, len(notes)))
+    if LIMITE:  # essai : tout afficher dans le journal, pour contrôle
+        for l in lignes:
+            print("LIGNE", " | ".join(str(x) for x in (
+                l["id"], l["title"], "en stock" if l["availability"] else "indisponible", l["price"], l["sale_price"],
+                l["brand"], l["gtin"], l["size"], l["pattern"], l["color"], l["product_type"], l["link"],
+                l["image_link"], len(l["additional_image_link"]), l["description"][:90])))
+        for n in notes:
+            print("NOTE", n[0], "|", n[3])
 
 
 if __name__ == "__main__":
