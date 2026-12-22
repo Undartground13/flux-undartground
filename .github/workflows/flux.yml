@@ -1,8 +1,7 @@
 name: Flux produits
 on:
-  # Mise à jour nocturne : à activer après l'essai sur 20 fiches.
-  # schedule:
-  #   - cron: "23 3 * * *"   # chaque nuit, vers 4h23 l'hiver et 5h23 l'été
+  schedule:
+    - cron: "23 3 * * *"   # chaque nuit, vers 4h23 l'hiver et 5h23 l'été
   workflow_dispatch:
     inputs:
       limite:
