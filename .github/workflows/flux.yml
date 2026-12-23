@@ -1,7 +1,8 @@
 name: Flux produits
 on:
   schedule:
-    - cron: "23 3 * * *"   # chaque nuit, vers 4h23 l'hiver et 5h23 l'été
+    - cron: "23 3 * * *"    # chaque nuit, vers 4h23 l'hiver et 5h23 l'été
+    - cron: "43 10 * * *"   # second passage, seulement si celui de la nuit a échoué
   workflow_dispatch:
     inputs:
       limite:
@@ -16,14 +17,19 @@ concurrency:
 jobs:
   flux:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     environment:
       name: github-pages
     steps:
       - uses: actions/checkout@v7
       - name: Lire le site et créer les flux
-        run: python3 flux.py
+        run: |
+          python3 flux.py
+          if [ -f public/google.xml ]; then echo "pret=oui" >> "$GITHUB_OUTPUT"; fi
+        id: lecture
         env:
+          SECOND_PASSAGE: ${{ github.event.schedule == '43 10 * * *' && 'oui' || '' }}
+          RAPPORT_EN_LIGNE: https://undartground13.github.io/flux-undartground/rapport.html
           LIMITE: ${{ inputs.limite || '0' }}
       - name: Garder une copie du résultat
         if: always()
@@ -32,9 +38,9 @@ jobs:
           name: resultat
           path: public
           if-no-files-found: ignore
-      - if: ${{ (inputs.limite || '0') == '0' }}
+      - if: ${{ (inputs.limite || '0') == '0' && steps.lecture.outputs.pret == 'oui' }}
         uses: actions/upload-pages-artifact@v5
         with:
           path: public
-      - if: ${{ (inputs.limite || '0') == '0' }}
+      - if: ${{ (inputs.limite || '0') == '0' && steps.lecture.outputs.pret == 'oui' }}
         uses: actions/deploy-pages@v5

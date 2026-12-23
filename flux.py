@@ -428,23 +428,44 @@ def ecrire(lignes, notes, erreurs):
     return dispo
 
 
+def deja_a_jour():
+    """Pour le second passage de la journée : vrai si le flux en ligne a moins de 12 heures."""
+    try:
+        t = telecharger(os.environ["RAPPORT_EN_LIGNE"], essais=1)
+        d = datetime.strptime(re.search(r"Généré le (\d\d/\d\d/\d{4} \d\d:\d\d)", t).group(1), "%d/%m/%Y %H:%M")
+        return (datetime.now(timezone.utc).replace(tzinfo=None) - d).total_seconds() < 12 * 3600
+    except Exception:
+        return False
+
+
 def main():
-    fiches = urls_fiches()
+    if os.environ.get("SECOND_PASSAGE") == "oui" and deja_a_jour():
+        print("Flux déjà à jour : rien à faire.")
+        return
+    try:
+        fiches = urls_fiches()
+    except Exception as e:
+        sys.exit("ARRÊT : le site ne répond pas (%s). Flux précédent conservé." % e)
     print("%d fiches dans le sitemap" % len(fiches), flush=True)
     if not LIMITE and len(fiches) < MIN_FICHES:
         sys.exit("ARRÊT : seulement %d fiches trouvées. Flux précédent conservé." % len(fiches))
     travail = list(fiches.items())
     if LIMITE:
         travail = travail[::max(1, len(travail) // LIMITE)][:LIMITE]
-    lues, erreurs = [], []
+    lues, erreurs, suite = [], [], [0]
 
     def une(x):
+        if suite[0] >= 8:  # le site ne répond plus : on n'insiste pas
+            return x[1], "non lue"
         time.sleep(PAUSE)
         try:
             p = lire_fiche(*x, telecharger(x[1]))
             lire_stocks(p)
+            suite[0] = 0
             return p
         except Exception as e:
+            suite[0] += 1
+            print("Illisible :", str(e) or type(e).__name__, x[1], flush=True)
             return x[1], str(e) or type(e).__name__
 
     with ThreadPoolExecutor(2) as ex:
@@ -452,8 +473,6 @@ def main():
             (lues if isinstance(r, dict) else erreurs).append(r)
             if n % 100 == 0:
                 print("%d / %d" % (n, len(travail)), flush=True)
-    for u, e in erreurs[:30]:
-        print("Illisible :", e, u)
     if not travail or len(erreurs) > MAX_ERREURS * len(travail):
         sys.exit("ARRÊT : %d fiches illisibles sur %d. Flux précédent conservé." % (len(erreurs), len(travail)))
     stocks = [v for p in lues for v in p["stocks"].values()]
