@@ -30,11 +30,11 @@ SUPPLEMENT = re.compile(r"\(\s*([+-])\s*(\d+(?:[.,]\d{1,2})?)\s*€\s*\)")
 FIN = "tous les articles de la même catégorie"
 
 
-def telecharger(url, essais=3, donnees=None):
+def telecharger(url, essais=5, donnees=None):
     for n in range(essais):
         try:
             r = urllib.request.Request(url, data=donnees, headers={
-                "User-Agent": "Mozilla/5.0 (compatible; UndartgroundFlux/1.0)", "Accept-Language": "fr"})
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "fr-FR,fr;q=0.9"})
             with urllib.request.urlopen(r, timeout=40) as rep:
                 brut, cs = rep.read(), rep.headers.get_content_charset()
             if not cs:
@@ -44,7 +44,7 @@ def telecharger(url, essais=3, donnees=None):
         except Exception:
             if n == essais - 1:
                 raise
-            time.sleep((5 if PAUSE else 0) * (n + 1))
+            time.sleep((10 if PAUSE else 0) * (n + 1))
 
 
 def urls_fiches():
@@ -468,7 +468,7 @@ def main():
             print("Illisible :", str(e) or type(e).__name__, x[1], flush=True)
             return x[1], str(e) or type(e).__name__
 
-    with ThreadPoolExecutor(2) as ex:
+    with ThreadPoolExecutor(1) as ex:
         for n, r in enumerate(ex.map(une, travail), 1):
             (lues if isinstance(r, dict) else erreurs).append(r)
             if n % 100 == 0:
